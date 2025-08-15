@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Abdull-archieves</title>
+  <style>
+    body { font-family: sans-serif; max-width: 800px; margin: auto; padding: 10px; }
+    h1 { text-align: center; }
+    .item { border: 1px solid #ccc; padding: 10px; margin: 5px 0; }
+    img { max-width: 100px; max-height: 100px; display: block; }
+    button { margin-top: 5px; }
+    .preview { margin-top: 5px; }
+  </style>
+</head>
+<body>
+  <h1>📦 My Personal Storage</h1>
+  
+  <h3>Add Text Note</h3>
+  <input type="text" id="noteTitle" placeholder="Title"><br>
+  <textarea id="noteContent" placeholder="Your note..." rows="4" style="width:100%;"></textarea><br>
+  <button onclick="addNote()">Add Note</button>
+
+  <h3>Add File/Image</h3>
+  <input type="file" id="fileInput"><br>
+  <button onclick="addFile()">Add File</button>
+  
+  <h3>Stored Items</h3>
+  <div id="itemsList"></div>
+
+  <h3>Backup</h3>
+  <button onclick="exportData()">Export All Data</button>
+  <input type="file" id="importInput" onchange="importData(event)">
+  
+  <script>
+    let dbPromise = indexedDB.open("MyStorageDB", 1);
+    dbPromise.onupgradeneeded = function(e) {
+      let db = e.target.result;
+      if (!db.objectStoreNames.contains("files")) {
+        db.createObjectStore("files", { keyPath: "id" });
+      }
+    };
+
+    dbPromise.onsuccess = function(e) {
+      loadItems();
+    };
+
+    function addNote() {
+      let title = document.getElementById("noteTitle").value.trim();
+      let content = document.getElementById("noteContent").value.trim();
+      if (!title || !content) { alert("Please enter title and content"); return; }
+      let notes = JSON.parse(localStorage.getItem("notes") || "[]");
+      notes.push({ id: Date.now(), title, content });
+      localStorage.setItem("notes", JSON.stringify(notes));
+      document.getElementById("noteTitle").value = "";
+      document.getElementById("noteContent").value = "";
+      loadItems();
+    }
+
+    function addFile() {
+      let fileInput = document.getElementById("fileInput");
+      let file = fileInput.files[0];
+      if (!file) { alert("Please select a file"); return; }
+      let reader = new FileReader();
+      reader.onload = function(e) {
+        let fileData = { id: Date.now(), name: file.name, type: file.type, data: e.target.result };
+        let db = dbPromise.result;
+        let tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").add(fileData);
+        tx.oncomplete = loadItems;
+      };
+      reader.readAsDataURL(file);
+      fileInput.value = "";
+    }
+
+    function deleteNote(id) {
+      let notes = JSON.parse(localStorage.getItem("notes") || "[]");
+      notes = notes.filter(n => n.id !== id);
+      localStorage.setItem("notes", JSON.stringify(notes));
+      loadItems();
+    }
+
+    function deleteFile(id) {
+      let db = dbPromise.result;
+      let tx = db.transaction("files", "readwrite");
+      tx.objectStore("files").delete(id);
+      tx.oncomplete = loadItems;
+    }
+
+    function loadItems() {
+      let container = document.getElementById("itemsList");
+      container.innerHTML = "";
+
+      // Load notes
+      let notes = JSON.parse(localStorage.getItem("notes") || "[]");
+      notes.forEach(note => {
+        let div = document.createElement("div");
+        div.className = "item";
+        div.innerHTML = `<strong>${note.title}</strong><p>${note.content}</p>
+                         <button onclick="deleteNote(${note.id})">Delete</button>`;
+        container.appendChild(div);
+      });
+
+      // Load files
+      let db = dbPromise.result;
+      let tx = db.transaction("files", "readonly");
+      let store = tx.objectStore("files");
+      store.openCursor().onsuccess = function(e) {
+        let cursor = e.target.result;
+        if (cursor) {
+          let file = cursor.value;
+          let div = document.createElement("div");
+          div.className = "item";
+          let content = `<strong>${file.name}</strong><br>`;
+          if (file.type.startsWith("image/")) {
+            content += `<img src="${file.data}" class="preview">`;
+          } else {
+            content += `<a href="${file.data}" download="${file.name}">Download</a>`;
+          }
+          content += `<br><button onclick="deleteFile(${file.id})">Delete</button>`;
+          div.innerHTML = content;
+          container.appendChild(div);
+          cursor.continue();
+        }
+      };
+    }
+
+    function exportData() {
+      let notes = JSON.parse(localStorage.getItem("notes") || "[]");
+      let db = dbPromise.result;
+      let tx = db.transaction("files", "readonly");
+      let store = tx.objectStore("files");
+      let files = [];
+      store.openCursor().onsuccess = function(e) {
+        let cursor = e.target.result;
+        if (cursor) {
+          files.push(cursor.value);
+          cursor.continue();
+        } else {
+          let blob = new Blob([JSON.stringify({ notes, files })], { type: "application/json" });
+          let url = URL.createObjectURL(blob);
+          let a = document.createElement("a");
+          a.href = url;
+          a.download = "backup.json";
+          a.click();
+        }
+      };
+    }
+
+    function importData(event) {
+      let file = event.target.files[0];
+      if (!file) return;
+      let reader = new FileReader();
+      reader.onload = function(e) {
+        let data = JSON.parse(e.target.result);
+        localStorage.setItem("notes", JSON.stringify(data.notes || []));
+        let db = dbPromise.result;
+        let tx = db.transaction("files", "readwrite");
+        let store = tx.objectStore("files");
+        (data.files || []).forEach(f => store.put(f));
+        tx.oncomplete = loadItems;
+      };
+      reader.readAsText(file);
+    }
+  </script>
+</body>
+</html>
